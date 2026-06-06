@@ -15,52 +15,54 @@ async function init() {
     if (appState !== "NOT_STARTED") return;
     
     document.getElementById("start-btn").style.display = "none";
-    document.getElementById("status-text").innerText = "🚀 AI 模型載入中...";
+    document.getElementById("status-text").innerText = "📷 鏡頭啟動中...";
 
     videoElement = document.getElementById("video");
     canvasElement = document.getElementById("canvas");
 
+    // 1. 強制向鏡頭要權限
+    const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { width: 640, height: 480, facingMode: "user" }, 
+        audio: false 
+    });
+    videoElement.srcObject = stream;
+
+    // 🔥 核心修正一：直接下達原生指令，逼迫瀏覽器立刻播放並填充 readyState 數據！
     try {
-        // 1. 喚醒原生鏡頭（當時成功打開的代碼）
-        const stream = await navigator.mediaDevices.getUserMedia({ 
-            video: { width: 640, height: 480, facingMode: "user" }, 
-            audio: false 
-        });
-        videoElement.srcObject = stream;
-        
-        // 2. 載入 AI 模型
-        model = await tmPose.load(URL + "model.json", URL + "metadata.json");
-        maxPredictions = model.getTotalClasses();
-
-        // 3. 設定畫布物理尺寸
-        canvasElement.width = 640;
-        canvasElement.height = 480;
-        ctx = canvasElement.getContext("2d");
-
-        // 4. 動態生成機率條
-        const labelContainer = document.getElementById("label-container");
-        labelContainer.innerHTML = "";
-        for (let i = 0; i < maxPredictions; i++) {
-            labelContainer.appendChild(document.createElement("div"));
-        }
-
-        appState = "UNJUSTIFIED"; 
-
-        // 啟動每秒 30 幀預測循環
-        videoElement.addEventListener('play', () => {
-            window.requestAnimationFrame(loop);
-        });
-
-    } catch (err) {
-        alert("鏡頭啟動失敗！錯誤碼: " + err);
+        await videoElement.play();
+    } catch(e) {
+        console.log("視訊自動播放受阻，等待使用者點擊補救", e);
     }
+
+    // 2. 載入模型結構
+    document.getElementById("status-text").innerText = "🧠 正在串接雲端 AI 大腦...";
+    model = await tmPose.load(URL + "model.json", URL + "metadata.json");
+    maxPredictions = model.getTotalClasses();
+
+    // 3. 設定畫布尺寸
+    canvasElement.width = 640;
+    canvasElement.height = 480;
+    ctx = canvasElement.getContext("2d");
+
+    // 4. 生成機率條
+    const labelContainer = document.getElementById("label-container");
+    labelContainer.innerHTML = "";
+    for (let i = 0; i < maxPredictions; i++) {
+        labelContainer.appendChild(document.createElement("div"));
+    }
+
+    appState = "UNJUSTIFIED"; 
+
+    // 5. 立即進入主預測迴圈
+    window.requestAnimationFrame(loop);
 }
 
 // ==================== 4. 主循環迴圈 ====================
 async function loop() {
     if (appState === "FINISHED") return; 
 
-    if (videoElement.readyState === videoElement.HAVE_ENOUGH_DATA) {
+    // 🔥 核心修正二：降低 readyState 門檻。只要瀏覽器有抓到元數據(HAVE_METADATA)或是可以播放，就直接放行 AI 進行預測！
+    if (videoElement.readyState >= 1 && model) {
         await predict();
     }
     window.requestAnimationFrame(loop);
@@ -70,9 +72,11 @@ async function loop() {
 async function predict() {
     const { pose, prediction } = await model.estimatePose(videoElement);
     
+    // 渲染視訊到畫布上
     ctx.clearRect(0, 0, 640, 480);
     ctx.drawImage(videoElement, 0, 0, 640, 480);
 
+    // 繪製骨架
     if (pose && pose.keypoints) {
         tmPose.drawKeypoints(pose.keypoints, 0.5, ctx);
         tmPose.drawSkeleton(pose.keypoints, 0.5, ctx);
@@ -111,24 +115,20 @@ async function predict() {
     stateTag.innerText = `目前狀態: ${appState} (${currentPose})`;
 
     // ==================== 核心需求邏輯狀態機 ====================
-    
-    // 【階段 1：未就位 ➔ 尋找側面站立】
     if (appState === "UNJUSTIFIED") {
         panel.className = "w-full md:w-[400px] bg-gray-800 border border-gray-700 rounded-2xl p-6 shadow-xl flex flex-col justify-between min-h-[440px]";
         statusText.className = "text-2xl font-black text-amber-400";
         statusText.innerText = "❌ 尚未就位";
         suggestionText.innerText = "請移動到畫面中央，並保持【側面站立】姿勢。";
 
-        // 這裡會自動讀取你改好、對齊的名字
-        if (currentPose === "側面站立") {
+        if (currentPose === "standing") {
             appState = "LOCKED_1S";
             standingStartTime = Date.now(); 
         }
     }
 
-    // 【階段 2：防誤判鎖 ➔ 側面站立必須連續滿 1 秒】
     else if (appState === "LOCKED_1S") {
-        if (currentPose !== "側面站立") {
+        if (currentPose !== "standing") {
             appState = "UNJUSTIFIED";
             standingStartTime = null;
         } else {
@@ -141,23 +141,22 @@ async function predict() {
         }
     }
 
-    // 【階段 3：可以開始蹲 ➔ 等待使用者做出 correct】
     else if (appState === "READY_TO_SQUAT") {
         panel.className = "w-full md:w-[400px] bg-gray-800 border border-teal-500 rounded-2xl p-6 shadow-xl flex flex-col justify-between min-h-[440px]";
         statusText.className = "text-2xl font-black text-emerald-400";
         statusText.innerText = "🧍 請開始下蹲...";
         suggestionText.innerText = "保持核心收緊，屁股慢慢往後坐。";
 
-        if (currentPose === "側面正確深蹲") {
+        if (currentPose === "correct") {
             appState = "SQUATTING"; 
         }
-        else if (currentPose === "駝背圓背") {
+        else if (currentPose === "hunched") {
             panel.className = "w-full md:w-[400px] bg-red-950 border border-red-500 rounded-2xl p-6 shadow-xl flex flex-col justify-between min-h-[440px] animate-pulse";
             statusText.className = "text-xl font-bold text-red-500";
             statusText.innerText = "⚠️ 警告：你駝背了！";
             suggestionText.innerText = "請立刻挺胸，背部打直，避免腰椎受傷。";
         }
-        else if (currentPose === "過度前傾") {
+        else if (currentPose === "leaning") {
             panel.className = "w-full md:w-[400px] bg-amber-950 border border-amber-500 rounded-2xl p-6 shadow-xl flex flex-col justify-between min-h-[440px]";
             statusText.className = "text-xl font-bold text-amber-500";
             statusText.innerText = "⚠️ 警告：上半身太前傾！";
@@ -165,14 +164,13 @@ async function predict() {
         }
     }
 
-    // 【階段 4：下蹲進行中 ➔ 必須回到站立(standing)才計分】
     else if (appState === "SQUATTING") {
         panel.className = "w-full md:w-[400px] bg-gray-800 border border-emerald-400 rounded-2xl p-6 shadow-xl flex flex-col justify-between min-h-[440px]";
         statusText.className = "text-2xl font-black text-teal-400";
         statusText.innerText = "🏋️‍♂️ 下蹲完成！請站起...";
         suggestionText.innerText = "非常好，雙腳踩穩地面，發力向上站直。";
 
-        if (currentPose === "側面站立") {
+        if (currentPose === "standing") {
             squatCount++;
             document.getElementById("counter").innerText = squatCount;
 
